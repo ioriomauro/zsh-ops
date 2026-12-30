@@ -1,176 +1,169 @@
-# Design: zsh configuration
+# Design decisions
+
+How the configuration works and how to use it is in the [README](../README.md).
+This document records why it is built this way, and what was rejected.
+
+## Working context
+
+The decisions below follow from how the author works:
+
+- One Terminal.app window per cluster, many windows open at once.
+- One tmux session per project, many panes per session.
+- The cluster is chosen with `just` recipes when the project has them,
+  otherwise with `KUBECONFIG` (inline or exported).
+- Production clusters and workspaces have `prod` or `production` in the name.
+- Secrets live in credential files that `~/.env` loads on demand. The repository
+  never contains secrets.
+- Agents run commands in the user's shell and pollute its history.
+- Tools are installed only after the user agrees, and never by this
+  repository.
 
 ## Scope
 
 | Phase | Topic | Status |
 |---|---|---|
-| 1 | oh-my-zsh and `.zshrc` | in progress |
-| 2 | tmux (`.tmux.conf`) | deferred |
-| 3 | Terminal app choice and config | deferred |
+| 1 | oh-my-zsh and `~/.zshrc` | implemented and tested; switch-over pending |
+| 2 | tmux (`~/.tmux.conf`) | not started |
+| 3 | Terminal application | not started |
 
-Notes for later phases:
-- `~/.env` exports `TERM`, which can interfere with tmux.
-- Terminal.app has no true color support.
+Notes for the later phases: `~/.env` exports `TERM`, which can interfere with
+tmux; Terminal.app has no true color support.
 
-## Working context
+## Keep oh-my-zsh, load almost nothing from it
 
-- One Terminal.app window per cluster, many windows open at once.
-- One tmux session per project, many panes per session.
-- The cluster is selected with `just` recipes when the project has them,
-  otherwise with `KUBECONFIG` (inline or exported).
-- `kubectl config use-context` rewrites the shared `~/.kube/config` and would
-  switch every other window. A context selector must be per shell.
-- Secrets live in credential files that `~/.env` loads on demand. This
-  repository never contains secrets.
-- Agents run commands in the user's shell and pollute the history.
+The framework supplies the plugin loader, `compinit` handling and the `fzf`,
+`z`, `sudo` and `colored-man-pages` plugins. Plugins are loaded only when they
+define no aliases (checked in their sources). The `git` plugin defines 209
+aliases and `docker` 41; their useful parts are completion (replaced by cached
+completions) and a few functions (not wanted). oh-my-zsh library aliases are
+turned off through `zstyle ':omz:lib:<name>' aliases no`.
 
-## Layout
+Alternative rejected: dropping oh-my-zsh for plain zsh. It would work, but the
+author asked to keep it and the cost of keeping it is small.
 
-```
-zshrc                  loader, symlinked to ~/.zshrc
-zsh/                   modules sourced in lexical order
-  00-path-env.zsh      PATH, Homebrew, ~/.env
-  05-completion-cache.zsh  generated completion scripts (before oh-my-zsh)
-  10-omz.zsh           ZSH_CUSTOM, plugins, theme
-  20-history.zsh       zsh-native history options
-  25-line-editor.zsh   multi-line editing, comments, Ctrl-X Ctrl-E
-  30-completion.zsh    bash-protocol completions (terraform, terragrunt, aws)
-  35-context.zsh       kube context, Terraform workspace, is_prod
-  40-fzf.zsh           fzf options, skip list, fd as file source
-  50-kube.zsh          kctx, namespace helper
-  60-guard.zsh         confirmation on production
-  70-aliases.zsh       k, tl, ta
-custom/themes/         oh-my-zsh theme (mio)
-justfile               check, link, test in Docker
-docs/
-```
+## Numbered modules instead of one `.zshrc`
 
-Tmux and terminal-app configuration get their own directories in later phases.
+`zshrc` sources `zsh/*.zsh` in order. Each file does one thing and can be
+removed on its own (the guard, for example). Order constraints:
 
-## oh-my-zsh
+- `05` before `10`: oh-my-zsh runs `compinit` once, so generated completion
+  scripts must exist and be on the `fpath` before it.
+- `35` before `40` to `60` and the theme: they call `is_prod` and read the
+  context variables.
+- `20` and `30` after `10`: they override oh-my-zsh defaults and need
+  `compinit` to have run.
 
-Keep the framework. Load only plugins that define no aliases: `fzf`, `sudo`,
-`colored-man-pages`, `z`. Each plugin is checked for aliases before it is
-enabled. `git`, `kubectl` and `docker` are not loaded, because they define
-aliases (209 in `git`, 41 in `docker`). Docker completion comes from the cached
-completions instead, and the git plugin's helper functions are not used.
+## Per-shell kube context (`kctx`)
 
-## Prompt
+Problem: `kubectl config use-context` rewrites the kubeconfig, so with a shared
+`~/.kube/config` it silently changes the context of every other window.
 
-Two lines, same look as today:
+Chosen: `kctx` writes a private kubeconfig with only the selected context
+(`config view --minify --flatten`) and points `KUBECONFIG` to it. Nothing is
+shared, so there is nothing to race on. Tested with two shells at once.
 
-```
-┌─[130]─[venv]─[mio@host]─[~/path]─[main*]─[tf:prod]─[k8s ctx:ns]─[4s]
-└─[Ƶ]╼
-```
+Alternatives:
+- `kubie`: the same idea as a tool. Rejected to keep the behavior in the
+  repository and avoid another dependency.
+- `kubectx`/`use-context` with discipline: depends on the user never forgetting.
+- Pass `--context` on every command: this is what the guard also looks for, but
+  it does not give the shell a state the prompt can show.
 
-- Exit code only when non-zero.
-- Git branch, `*` when dirty.
-- Terraform workspace read from `.terraform/environment` in the current
-  folder. No process call. Shown only inside a Terraform folder.
-- Kube context and namespace from a cache keyed on `KUBECONFIG` and its
-  modification time. `kubectl config current-context` takes about 180 ms, which
-  is too slow per prompt.
-- Kube context, Terraform workspace: red when the name matches `prod|production`.
-- Command duration only above 3 seconds.
+Consequence: the private file may hold credentials (tokens, certificates),
+hence mode 600 in a 700 directory, removal at exit, and pruning of files from
+dead shells. `kns` refuses to run on a shared kubeconfig for the same reason.
 
-## Guard (confirmation on production)
+## Prompt reads the kube context from a cache
 
-Wrapper functions for `kubectl`/`k`, `helm`, `helmfile`, `terraform`,
-`terragrunt` and `just` (`zsh/60-guard.zsh`). They ask for confirmation when the
-command matches a mutating pattern and the target is production. Patterns are
-arrays at the top of the module (`ZSH_GUARD_KUBECTL`, ...), each entry a list of
-consecutive arguments, globs allowed (`'rollout restart'`, `'*apply*'`).
+`kubectl config current-context` takes about 180 ms here, too slow for every
+prompt. The prompt keeps the last result and refreshes it only when the value
+of `KUBECONFIG` or the modification time (with nanoseconds) of one of its files
+changes. The Terraform workspace is read from `.terraform/environment` without
+starting `terraform`, following the rules in Terraform's source
+(`TF_WORKSPACE`, then the file, then `default`).
 
-Detection of production:
-- `kubectl`, `helm`: the kube context, or `--context` / `--kube-context`.
-- `helmfile`: the same, or `-e` / `--environment`.
-- `terraform`, `terragrunt`: the workspace of the current folder.
-- `just`: the kube context, the workspace, or an argument that looks like
-  production. Recipes choose their own cluster (some justfiles set `KUBECONFIG`,
-  some pass `--context` computed inside the recipe), so arguments such as
-  `just k8s-apply prod` are the only hint available. A recipe that resolves to
-  production without saying so is not caught.
+Git info is synchronous. oh-my-zsh's asynchronous mode only works when the
+prompt string literally contains `$(git_prompt_info)`; the theme builds its
+segments in a hook, so async would show nothing.
 
-Behavior:
-- Dry runs (`--dry-run`, `--dry-run=client|server`) are not guarded.
-- `ZSH_GUARD=0 cmd` skips the guard for one command, `command cmd` bypasses it.
-- Inline `KUBECONFIG=file cmd` and `TF_WORKSPACE=x cmd` are honored.
-- Confirmation is read from `/dev/tty`. Without a terminal the command is
-  refused.
-- The AWS profile is not used for detection. Scripts and non-interactive shells
-  are not affected.
+The kube segment uses the text `k8s` instead of a glyph, because the font of
+the terminal could not be checked.
 
-## Kube context selection
+## Production guard
 
-`kctx` gives the shell a private kubeconfig that holds only the selected context
-(`kubectl config view --minify --flatten`), and exports `KUBECONFIG` pointing
-to it. Other shells and the source file are untouched.
+Chosen: shell functions named like the tools, calling `command <tool>` after a
+check. They run in the interactive shell only.
 
-- `kctx` picks with `fzf` when installed, with a numbered menu otherwise.
-- `kctx NAME` switches. `kctx --reset` returns to the original `KUBECONFIG`.
-- The private file may contain credentials: mode 600 in a directory with mode
-  700 (`~/.local/state/kctx`), removed at shell exit. Files of dead shells are
-  pruned on the next `kctx`.
-- `KCTX_SOURCE` is exported, so a child shell started from this one can run
-  `kctx` again. A child inherits `KUBECONFIG` too, and loses its kubeconfig if
-  the parent shell exits first.
-- `kns [NAME]` sets the namespace in the private file. It refuses to run on a
-  shared kubeconfig.
+Alternatives:
+- A `preexec` hook that inspects the typed line: sees pipelines and aliases but
+  cannot cancel a command cleanly, and re-parses the line.
+- Real wrappers in `PATH`: also affect scripts and agents, which is a bigger
+  blast radius than requested.
+
+Decisions:
+- Production is decided by name (`is_prod`) from the kube context and the
+  Terraform workspace. The AWS profile is not used.
+- For `just`, recipes choose their own cluster (some set `KUBECONFIG`, some pass
+  a `--context` computed inside the recipe), so the shell state is not enough.
+  Arguments that look like production are used as an extra hint. Recipes that
+  hide the target are not caught; this is documented, not solved.
+- Confirmation is read from `/dev/tty`, and the command is refused when there is
+  no terminal (fail closed).
+- The guard is meant to be tuned: patterns are arrays, `ZSH_GUARD=0` turns it
+  off, and removing `60-guard.zsh` removes it. The author asked to be able to
+  drop it if it becomes too loud.
 
 ## History
 
-- `SAVEHIST`, `HIST_IGNORE_DUPS`, `HIST_IGNORE_SPACE`, `HISTORY_IGNORE`
-  (zsh variables, not the bash ones).
-- No history written when `TERM_PROGRAM=kiro`.
-- `INTERACTIVE_COMMENTS` on.
-- Multi-line commands: native, plus Ctrl-X Ctrl-E to edit in `$EDITOR`.
-- A steering rule for agents (not part of this repository) asks them to run
-  commands with a leading space and not to export variables in the user's shell.
+- oh-my-zsh's default `share_history` is turned off, replaced by
+  `inc_append_history`. With one window per cluster, shared history lets the up
+  arrow bring back a command typed for another cluster.
+- The previous setup used bash variables (`HISTCONTROL`, `HISTIGNORE`,
+  `HISTFILESIZE`) that zsh ignores. The equivalents are the zsh options and
+  `HISTORY_IGNORE`.
+- Agent shells do not read or write the history file. They are detected by
+  `TERM_PROGRAM=kiro` or `KIRO_SESSION_ID`. `KIRO_SESSION_ID` was found in the
+  environment of a Kiro CLI session; whether the Kiro IDE terminal sets either
+  variable was not verified.
+- A steering rule for agents (run commands with a leading space, do not export
+  variables in the user's shell) would complement this. It lives outside this
+  repository.
 
-## Search and navigation
+## fzf
 
-- `fzf` for Ctrl-R, Ctrl-T and Alt-C (oh-my-zsh `fzf` plugin, loaded when fzf
-  is installed). Multi-line history entries are shown whole in the list.
-  `zsh/40-fzf.zsh` sets `--height=40% --reverse` and a skip list
-  (`ZSH_FZF_SKIP`: `.git`, `node_modules`, `.terraform`, `.terragrunt-cache`,
-  `Library`, `.cache`, `.Trash`, `.oh-my-zsh`, `.docker`). Without it, fzf
-  started in `~` walks the whole home folder, symlinks included.
-- With `fd` installed, fzf uses it as file source (faster, honors
-  `.gitignore`); the skip list is passed as `--exclude` options.
-- `zsh-syntax-highlighting` loaded from the Homebrew path only if present.
-- `z` plugin for directory jumping (`z infra`). `zoxide` is a possible later
-  replacement.
-- Each tool is installed only after the user agrees.
+A bare `fzf` in `~` walks the whole home folder, symlinks included. Its
+built-in walker defaults to `file,follow,hidden` and skips only `.git` and
+`node_modules`. The module therefore sets a skip list that also applies to
+Ctrl-T and Alt-C. With `fd` installed, `fd` becomes the file source and the same
+list is passed as `--exclude`.
+
+Multi-line history entries needed no extra work: the fzf history widget (with
+`perl`) already lists them whole. A preview window was considered and not added.
 
 ## Completions
 
-Kept: docker, kubectl, terraform, terragrunt, aws, just, helm, helmfile, kustomize, bw,
-ssh, brew. Each is generated once into `~/.cache/zsh/completions` and
-regenerated when the binary changes. Loaded only if the tool exists.
-Dropped: eksctl, kompose, cmctl, ykman, oci, scalingo, Outscale tools.
+Running `<tool> completion zsh` at every shell start is slow. Scripts are
+generated once into `~/.cache/oh-my-zsh/completions` and refreshed when the
+tool binary is newer. Each tool is skipped when not installed. `terraform`,
+`terragrunt` and `aws` have no zsh generator and use the bash completion
+protocol through `bashcompinit`.
 
-## Aliases
+Dropped: eksctl, kompose, cmctl, ykman, oci, scalingo, Outscale tools. The
+Outscale CLIs are to move out of the shell and run as isolated Python tools
+through `uv` (not done).
 
-`k`, `tl`, `ta`. `pandoc-def` and `aws-mfa-yubikey` are dropped.
+## Testing
 
-## Outscale CLIs
+`test/smoke.zsh` runs inside a shell that loaded the real configuration. It
+runs with a throwaway `HOME` that links to the real oh-my-zsh read-only, so the
+user's files, history and cache are never touched. External tools that could
+change infrastructure are replaced by stub scripts. The same suite runs in an
+Alpine container with oh-my-zsh pinned, which also showed that nothing depends
+on macOS-only behavior.
 
-Move out of the shell configuration and run as isolated Python tools through
-`uv`. Separate step, after the shell is done.
-
-## Build plan
-
-1. `feat/bootstrap`: skeleton, loader, `justfile`, path and env module.
-2. `feat/history-completion`: history and cached completions.
-3. `feat/prompt`: theme with git, kube, terraform workspace, duration, exit code.
-4. `feat/kube-tools`: `kctx` and the production guard.
-5. `feat/test-docker`: Docker recipe that sources the config in a clean zsh.
-6. Switch-over: link `~/.zshrc`. A tarball backup of the previous setup exists
-   in the home folder.
+Verified by hand and not part of the suite: the real confirmation prompt
+(through a pseudo-terminal), the fzf screens, and refusal without a terminal.
 
 ## Differences from the previous setup
 
-- `/opt/local/bin` and `~/.lmstudio/bin` are not added to `PATH`: neither
-  directory exists on this machine.
-- `~/Library/Python/3.11/bin` is kept because it exists.
+The list is in the README, section "Differences from the previous setup".
