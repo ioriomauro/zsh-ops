@@ -35,7 +35,7 @@ zsh/                   modules sourced in lexical order
   20-history.zsh       zsh-native history options
   25-line-editor.zsh   multi-line editing, comments, Ctrl-X Ctrl-E
   30-completion.zsh    bash-protocol completions (terraform, terragrunt, aws)
-  40-prompt.zsh        git, kube, terraform workspace, duration, exit code
+  35-context.zsh       kube context, Terraform workspace, is_prod
   50-kube.zsh          kctx, namespace helper
   60-guard.zsh         confirmation on production
   70-aliases.zsh       k, tl, ta
@@ -59,7 +59,7 @@ completions instead, and the git plugin's helper functions are not used.
 Two lines, same look as today:
 
 ```
-┌─[130]─[venv]─[mio@host]─[~/path]─[main*]─[tf:prod]─[⎈ ctx:ns]─[4s]
+┌─[130]─[venv]─[mio@host]─[~/path]─[main*]─[tf:prod]─[k8s ctx:ns]─[4s]
 └─[Ƶ]╼
 ```
 
