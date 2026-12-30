@@ -164,7 +164,7 @@ through `uv` (not done).
   was never active. The module looks in the Homebrew prefix, `/usr/share` and
   `/usr/share/zsh/plugins`, and does nothing when the plugin is absent. The
   `pacman` and `cower` patterns were dropped; `rm -rf *`, `sudo *` and the
-  deploy pattern was kept.
+  deploy pattern were kept.
 - The Kiro IDE terminal integration is sourced last and only when
   `TERM_PROGRAM=kiro`, as before. `kiro --locate-shell-integration-path zsh`
   takes about 140 ms, which is why it is not run in other terminals.
