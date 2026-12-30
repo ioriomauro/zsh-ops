@@ -30,9 +30,11 @@ Notes for later phases:
 zshrc                  loader, symlinked to ~/.zshrc
 zsh/                   modules sourced in lexical order
   00-path-env.zsh      PATH, Homebrew, ~/.env
+  05-completion-cache.zsh  generated completion scripts (before oh-my-zsh)
   10-omz.zsh           ZSH_CUSTOM, plugins, theme
   20-history.zsh       zsh-native history options
-  30-completion.zsh    cached completions
+  25-line-editor.zsh   multi-line editing, comments, Ctrl-X Ctrl-E
+  30-completion.zsh    bash-protocol completions (terraform, terragrunt, aws)
   40-prompt.zsh        git, kube, terraform workspace, duration, exit code
   50-kube.zsh          kctx, namespace helper
   60-guard.zsh         confirmation on production
@@ -48,7 +50,9 @@ Tmux and terminal-app configuration get their own directories in later phases.
 
 Keep the framework. Load only plugins that define no aliases: `fzf`, `sudo`,
 `colored-man-pages`, `z`. Each plugin is checked for aliases before it is
-enabled. `git`, `kubectl` and `docker` are not loaded.
+enabled. `git`, `kubectl` and `docker` are not loaded, because they define
+aliases (209 in `git`, 41 in `docker`). Docker completion comes from the cached
+completions instead, and the git plugin's helper functions are not used.
 
 ## Prompt
 
@@ -104,7 +108,7 @@ temporary file that holds only the selected context
 
 ## Completions
 
-Kept: kubectl, terraform, terragrunt, aws, just, helm, helmfile, kustomize, bw,
+Kept: docker, kubectl, terraform, terragrunt, aws, just, helm, helmfile, kustomize, bw,
 ssh, brew. Each is generated once into `~/.cache/zsh/completions` and
 regenerated when the binary changes. Loaded only if the tool exists.
 Dropped: eksctl, kompose, cmctl, ykman, oci, scalingo, Outscale tools.
