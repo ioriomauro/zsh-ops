@@ -202,6 +202,28 @@ else
   print -- "(fzf not installed, skipped)"
 fi
 
+print -- "--- shell options, Kiro terminal, syntax highlighting"
+check "extended_glob on"                        '[[ -o extended_glob ]]'
+
+# Kiro terminal: the integration script is found with `kiro` and sourced.
+# The stub goes to $HOME/bin (the sandbox HOME), which 00-path-env.zsh puts first in PATH.
+mkdir -p $HOME/bin
+print -r -- "KIRO_INTEGRATION_LOADED=1" >| $tmp/kiro-integration.zsh
+print -r -- $'#!/bin/sh\necho '"$tmp/kiro-integration.zsh" >| $HOME/bin/kiro
+chmod +x $HOME/bin/kiro
+kiro_term=$(env TERM_PROGRAM=kiro zsh -ic 'print -r -- "RESULT=${KIRO_INTEGRATION_LOADED-no}"' 2>/dev/null | awk '/^RESULT=/')
+other_term=$(env TERM_PROGRAM=Apple_Terminal zsh -ic 'print -r -- "RESULT=${KIRO_INTEGRATION_LOADED-no}"' 2>/dev/null | awk '/^RESULT=/')
+check "kiro integration sourced in a Kiro terminal"  '[[ $kiro_term == RESULT=1 ]]'
+check "kiro integration not sourced elsewhere"       '[[ $other_term == RESULT=no ]]'
+
+if (( $+functions[_zsh_highlight] )); then
+  check "highlighting: highlighters"            '[[ ${(j: :)ZSH_HIGHLIGHT_HIGHLIGHTERS} == "main brackets pattern" ]]'
+  check "highlighting: rm -rf * is red"         '[[ ${ZSH_HIGHLIGHT_PATTERNS[rm -rf *]} == *bg=red* ]]'
+  check "highlighting: production deploy is red" '[[ ${ZSH_HIGHLIGHT_PATTERNS[*deploy*production*]} == *bg=red* ]]'
+else
+  print -- "(zsh-syntax-highlighting not installed, skipped)"
+fi
+
 cd $HOME
 print -- "(files left in $tmp)"
 

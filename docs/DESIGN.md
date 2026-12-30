@@ -152,6 +152,23 @@ Dropped: eksctl, kompose, cmctl, ykman, oci, scalingo, Outscale tools. The
 Outscale CLIs are to move out of the shell and run as isolated Python tools
 through `uv` (not done).
 
+## Options, highlighting and Kiro integration
+
+- `extended_glob` stays on because the previous setup had it. Its cost is that a
+  literal `^`, `~` or `#` in an argument must be quoted (`git show 'HEAD^'`).
+  It lives in its own module (`15-options.zsh`) so it can be removed.
+- Syntax highlighting is a separate last module. The plugin wraps the zle widgets
+  that exist when it loads, so any module that defines widgets or key bindings
+  must come before it. The previous setup looked for the plugin in
+  `/usr/local/share`, where Homebrew on Apple Silicon does not install it, so it
+  was never active. The module looks in the Homebrew prefix, `/usr/share` and
+  `/usr/share/zsh/plugins`, and does nothing when the plugin is absent. The
+  `pacman` and `cower` patterns were dropped; `rm -rf *`, `sudo *` and the
+  deploy pattern was kept.
+- The Kiro IDE terminal integration is sourced last and only when
+  `TERM_PROGRAM=kiro`, as before. `kiro --locate-shell-integration-path zsh`
+  takes about 140 ms, which is why it is not run in other terminals.
+
 ## Testing
 
 `test/smoke.zsh` runs inside a shell that loaded the real configuration. It

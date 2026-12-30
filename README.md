@@ -35,11 +35,15 @@ Required:
 
 Optional. Each is used when present and skipped when absent:
 - `kubectl`, `helm`, `helmfile`, `kustomize`, `terraform`, `terragrunt`, `aws`,
-  `docker`, `bw`: completions, and for the first six the production guard.
+  `docker`, `bw`: completions. The production guard also wraps `kubectl`,
+  `helm`, `helmfile`, `terraform`, `terragrunt` and `just`.
 - `fzf` (0.48 or newer): fuzzy Ctrl-R, Ctrl-T, Alt-C, and the pickers of
   `kctx` and `kns`. Without it those fall back to a numbered menu.
 - `fd`: faster file source for fzf.
 - `perl`: used by fzf to show multi-line history entries (present on macOS).
+- `zsh-syntax-highlighting` (`brew install zsh-syntax-highlighting`): command
+  line highlighting. Looked up in the Homebrew prefix, `/usr/share` and
+  `/usr/share/zsh/plugins`.
 - Docker: only for `just smoke-docker`.
 
 Nothing here installs software. Install the optional tools yourself, for
@@ -77,6 +81,7 @@ zsh/
   00-path-env.zsh          PATH, Homebrew, ~/.env
   05-completion-cache.zsh  generated completion scripts (runs before oh-my-zsh)
   10-omz.zsh               oh-my-zsh: plugins, theme, no aliases
+  15-options.zsh           shell options (extended_glob)
   20-history.zsh           history options and ignore patterns
   25-line-editor.zsh       multi-line editing, comments, Ctrl-X Ctrl-E
   30-completion.zsh        terraform, terragrunt, aws completion, menu style
@@ -85,6 +90,8 @@ zsh/
   50-kube.zsh              kctx, kns
   60-guard.zsh             confirmation on production
   70-aliases.zsh           k, tl, ta
+  90-kiro.zsh              Kiro IDE terminal integration
+  95-syntax-highlighting.zsh  command line highlighting (last module)
 custom/themes/mio.zsh-theme  prompt
 test/smoke.zsh             assertions run inside a shell that loaded the config
 test/Dockerfile            clean Alpine image for the smoke test
@@ -93,8 +100,10 @@ docs/DESIGN.md             design decisions
 ```
 
 Modules load in file-name order. The numbers matter: `05` must run before
-oh-my-zsh (`10`) because its `compinit` scans the completion path once, and
-`35` provides the context functions that `40` to `60` and the theme use.
+oh-my-zsh (`10`) because its `compinit` scans the completion path once,
+`35` provides the context functions that `40` to `60` and the theme use, and
+`95` must be last because the highlighter wraps the zle widgets that exist when
+it loads.
 
 ## Features
 
@@ -231,6 +240,31 @@ current folder, not of the target.
 - Ctrl-X Ctrl-E opens the current command line in `$EDITOR`, useful for long or
   multi-line commands.
 
+### Shell options
+
+`extended_glob` is on, as in the previous setup. The operators `^`, `~` and `#`
+are patterns, so a literal one in an argument must be quoted: `git show 'HEAD^'`
+instead of `git show HEAD^`, which fails with "no matches found".
+
+### Syntax highlighting
+
+When `zsh-syntax-highlighting` is installed, the command line is colored while
+you type (`main`, `brackets` and `pattern` highlighters). Extra patterns:
+
+| Pattern | Style |
+|---|---|
+| `rm -rf *` | bold white on red |
+| `*deploy*production*` | bold white on red |
+| `sudo *` | bold white |
+
+The module is loaded last, and skipped when the plugin is not installed.
+
+### Kiro terminals
+
+Inside the Kiro IDE terminal (`TERM_PROGRAM=kiro`), the shell integration script
+is located with `kiro --locate-shell-integration-path zsh` and sourced. This
+costs about 140 ms and only happens in Kiro terminals.
+
 ### fzf
 
 Loaded through the oh-my-zsh `fzf` plugin when `fzf` is installed:
@@ -312,19 +346,21 @@ All recipes run from the repository root.
 | `just check` | `zsh -n` on the loader, every module and the theme |
 | `just smoke` | loads the configuration in an interactive zsh with a throwaway `HOME` and runs `test/smoke.zsh` |
 | `just smoke 1` | the same as an agent shell (`KIRO_SESSION_ID` set) |
-| `just smoke-docker` | the same in a clean Alpine container (zsh, git, just, kubectl, fzf, fd, perl) with oh-my-zsh pinned |
+| `just smoke-docker` | the same in a clean Alpine container (zsh, git, just, kubectl, fzf, fd, perl, zsh-syntax-highlighting) with oh-my-zsh pinned |
 
 `just smoke` leaves its sandbox in `$TMPDIR`. Nothing in `~` is changed.
 
 The suite covers completion registration, history options, the prompt segments
 and production coloring, `kctx` and `kns` (including two shells at once and
-cleanup at exit), the guard for every wrapped tool, and fzf key bindings and
-skip list. Terraform, helm and just are replaced by stub scripts, so no real
+cleanup at exit), the guard for every wrapped tool, fzf key bindings and
+skip list, `extended_glob`, the Kiro terminal integration and the highlighter
+settings (the last only where the plugin is installed, so in Docker). Terraform, helm and just are replaced by stub scripts, so no real
 infrastructure is touched.
 
 Not covered by the suite: the real `y/N` prompt (tested by hand through a
-pseudo-terminal), the interactive fzf screens, and the fzf pickers inside
-`kctx` and `kns`.
+pseudo-terminal), the interactive fzf screens, the fzf pickers inside `kctx` and
+`kns`, and the rendering of highlighted text (checked by hand in Docker: `rm -rf *`
+is drawn bold white on red).
 
 ## Troubleshooting
 
@@ -340,6 +376,8 @@ pseudo-terminal), the interactive fzf screens, and the fzf pickers inside
 | Another window's command is missing with the up arrow | By design, history is not shared live. Use Ctrl-R, or open a new shell. |
 | Completion for a tool is stale | Remove its file from `~/.cache/oh-my-zsh/completions` and open a new shell. |
 | Colors are off inside tmux | `~/.env` exports `TERM`. To be handled in the tmux phase. |
+| `no matches found: HEAD^` (or `~`, `#` in an argument) | `extended_glob` is on. Quote the argument: `'HEAD^'`. |
+| No highlighting while typing | `zsh-syntax-highlighting` is not installed. `brew install zsh-syntax-highlighting`, then open a new window. |
 
 ## Differences from the previous setup
 
@@ -351,25 +389,21 @@ The previous `~/.zshrc` and its helper files are in the backup tarball.
 | Plugins `docker`, `terraform`, `virtualenv`, `history-search-multi-word`, `sudo`, `colored-man-pages` | `sudo`, `colored-man-pages`, `z`, `fzf` |
 | `HISTCONTROL`, `HISTIGNORE`, `HISTFILESIZE` (bash variables, no effect in zsh) | zsh options and `HISTORY_IGNORE` |
 | `share_history` (oh-my-zsh default) | Off, with `inc_append_history` |
-| `zsh-syntax-highlighting` sourced from a path that does not exist (never active) | Not loaded |
-| `rm -rf *`, `pacman`, `cower`, deploy highlight pattern | Dropped (they belonged to the highlighter) |
+| `zsh-syntax-highlighting` sourced from a path that does not exist (never active) | Loaded from the Homebrew prefix when installed; it was never active before |
+| `rm -rf *`, `pacman`, `cower`, deploy highlight pattern | `rm -rf *`, `sudo *` and the deploy pattern kept; `pacman` and `cower` dropped |
 | `complete -C terraform` and `source <(... completion zsh)` lines on every start | Cached completions, loaded only for installed tools |
 | Completions for eksctl, kompose, cmctl, ykman, oci, scalingo, Outscale tools | Dropped |
 | `alias pandoc-def`, `aws-mfa-yubikey` | Dropped |
 | `PATH` entries `/opt/local/bin`, `~/.lmstudio/bin` | Dropped (directories do not exist) |
-| `set -o extendedglob` | Not set globally |
-| Kiro shell integration line (`kiro --locate-shell-integration-path zsh`) | Not carried over, see roadmap |
+| `set -o extendedglob` | `extended_glob`, in `15-options.zsh` |
+| Kiro shell integration line (`kiro --locate-shell-integration-path zsh`) | Same behavior, in `90-kiro.zsh` |
 
 ## Known gaps and roadmap
 
 Open items:
 - **Switch-over** to `~/.zshrc` is pending.
-- **Kiro shell integration.** The old `~/.zshrc` loaded it when
-  `TERM_PROGRAM=kiro`. The new configuration does not, so terminals inside the
-  Kiro IDE lack it until a module is added.
-- **Syntax highlighting.** `zsh-syntax-highlighting` is not installed or loaded.
-  Add it with `brew install zsh-syntax-highlighting` and a small module
-  (including a red pattern for `rm -rf *` if wanted).
+- **Install `zsh-syntax-highlighting`** (`brew install zsh-syntax-highlighting`).
+  Until then highlighting is off. The configuration is tested in Docker only.
 - **Steering rule for agents** (outside this repository): run commands with a
   leading space and do not export variables in the user's shell, so history stays
   clean.
