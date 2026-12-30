@@ -90,6 +90,92 @@ check "git dirty marker shown"              '[[ $_mio_top == *"smoke-branch%F{ye
 
 check "prompt expands without error"        'print -P -- "$PROMPT"'
 cd $HOME
+
+print -- "--- kube tools"
+src=$tmp/src-kubeconfig
+export KUBECONFIG=$src
+kubectl config set-cluster c --server=https://127.0.0.1:1 >/dev/null
+kubectl config set-credentials u --token=t >/dev/null
+kubectl config set-context dev --cluster=c --user=u --namespace=d >/dev/null
+kubectl config set-context team-prod --cluster=c --user=u --namespace=apps >/dev/null
+kubectl config use-context dev >/dev/null
+src_before=$(<$src)
+
+kctx team-prod
+check "kctx: KUBECONFIG is the private file"   '[[ $KUBECONFIG == $_kctx_file ]]'
+check "kctx: file mode 600, dir mode 700"      '[[ $(zstat -s +mode $_kctx_file) == -rw------- && $(zstat -s +mode $_kctx_dir) == drwx------ ]]'
+check "kctx: context switched"                 '[[ $(command kubectl config current-context) == team-prod ]]'
+check "kctx: only that context in the file"    '[[ $(command kubectl config get-contexts -o name) == team-prod ]]'
+check "kctx: source kubeconfig unchanged"      '[[ $(<$src) == $src_before ]]'
+kctx dev
+check "kctx: switch again, from the source"    '[[ $(command kubectl config current-context) == dev && $KCTX_SOURCE == $src ]]'
+check "kctx: unknown context rejected"         '! kctx does-not-exist'
+kns staging
+check "kns: namespace set in private file"     '[[ $(command kubectl config view --minify -o jsonpath="{..namespace}") == staging ]]'
+check "kns: source kubeconfig unchanged"       '[[ $(<$src) == $src_before ]]'
+private=$KUBECONFIG
+kctx --reset
+check "kctx --reset: original KUBECONFIG"      '[[ $KUBECONFIG == $src && -z $KCTX_SOURCE && ! -e $private ]]'
+check "kns refuses on a shared kubeconfig"     '! kns whatever'
+
+# The private file is removed when the shell exits.
+leftover=$(zsh -ic 'kctx team-prod; print -r -- "KC=$KUBECONFIG"' 2>/dev/null | awk '/^KC=/{sub(/^KC=/,""); print}')
+check "kctx: private file removed at exit"     '[[ -n $leftover && ! -e $leftover ]]'
+
+# Two shells at the same time, each with its own context, same source file.
+( zsh -ic 'kctx team-prod; sleep 1; command kubectl config current-context' 2>/dev/null | awk '/^(dev|team-prod)$/' >| $tmp/a.out ) &
+( zsh -ic 'sleep 0.3; kctx dev; sleep 1; command kubectl config current-context' 2>/dev/null | awk '/^(dev|team-prod)$/' >| $tmp/b.out ) &
+wait
+check "two shells keep their own context"      '[[ $(<$tmp/a.out) == team-prod && $(<$tmp/b.out) == dev && $(<$src) == $src_before ]]'
+
+print -- "--- production guard"
+_asked=0
+_guard_ask() { _asked=1; return 1 }   # the real one reads /dev/tty
+asked() { _asked=0; "$@" >/dev/null 2>&1; return $(( ! _asked )) }   # succeeds when the guard asked
+
+mkdir -p $tmp/bin
+for tool in terraform terragrunt helm helmfile just; do
+  print -r -- $'#!/bin/sh\necho RAN "$0" "$@"' >| $tmp/bin/$tool
+  chmod +x $tmp/bin/$tool
+done
+path=( $tmp/bin $path ); rehash
+
+cd $tmp/plain
+kctx team-prod
+check "guard: kubectl delete, prod context"    'asked kubectl delete pod x'
+check "guard: k alias goes through the guard"  '_asked=0; eval "k delete pod x" >/dev/null 2>&1; (( _asked ))'
+check "guard: kubectl -n x rollout restart"    'asked kubectl -n foo rollout restart deploy/x'
+check "guard: kubectl get is not guarded"      '! asked kubectl get pods'
+check "guard: dry-run is not guarded"          '! asked kubectl delete pod x --dry-run=client'
+check "guard: ZSH_GUARD=0 disables it"         '! ZSH_GUARD=0 asked kubectl delete pod x'
+cp $_kctx_file $tmp/prod-kubeconfig
+kctx dev
+check "guard: kubectl delete, dev context"     '! asked kubectl delete pod x'
+check "guard: --context flag to prod"          'asked kubectl --context=team-prod delete pod x'
+check "guard: inline KUBECONFIG to prod"       'KUBECONFIG=$tmp/prod-kubeconfig asked kubectl delete pod x'
+check "guard: helm upgrade --kube-context prod" 'asked helm upgrade r c --kube-context team-prod'
+check "guard: helm upgrade, dev context"       '! asked helm upgrade r c'
+check "guard: helmfile -e prod apply"          'asked helmfile -e prod apply'
+check "guard: helmfile -e dev apply"           '! asked helmfile -e dev apply'
+check "guard: helmfile diff -e prod"           '! asked helmfile -e prod diff'
+check "guard: just k8s-apply prod"             'asked just k8s-apply prod'
+check "guard: just tf-apply production"        'asked just tf-apply production'
+check "guard: just k8s-plan prod"              '! asked just k8s-plan prod'
+check "guard: just apply dev"                  '! asked just apply dev'
+kctx team-prod
+check "guard: just apply, prod context"        'asked just apply'
+kctx dev
+
+mkdir -p $tmp/tfp/.terraform && cd $tmp/tfp && print production >| .terraform/environment
+check "guard: terraform apply, prod workspace" 'asked terraform apply'
+check "guard: terraform state rm, prod"        'asked terraform state rm aws_x.y'
+check "guard: terragrunt run-all apply, prod"  'asked terragrunt run-all apply'
+check "guard: terraform plan is not guarded"   '! asked terraform plan'
+check "guard: terraform workspace select"      '! asked terraform workspace select dev'
+print dev >| .terraform/environment
+check "guard: terraform apply, dev workspace"  '! asked terraform apply'
+check "guard: inline TF_WORKSPACE=prod"        'TF_WORKSPACE=prod asked terraform apply'
+cd $HOME
 print -- "(files left in $tmp)"
 
 print -- "--- aliases defined after load:"

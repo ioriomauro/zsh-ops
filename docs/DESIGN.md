@@ -76,17 +76,46 @@ Two lines, same look as today:
 ## Guard (confirmation on production)
 
 Wrapper functions for `kubectl`/`k`, `helm`, `helmfile`, `terraform`,
-`terragrunt` and `just`. They ask for confirmation only when the kube context
-or the Terraform workspace is production and the command is on a configurable
-list of mutating verbs. `ZSH_GUARD=0` disables it, and removing the module
-deletes it. The AWS profile is not used for detection. Scripts are not
-affected, only the interactive shell.
+`terragrunt` and `just` (`zsh/60-guard.zsh`). They ask for confirmation when the
+command matches a mutating pattern and the target is production. Patterns are
+arrays at the top of the module (`ZSH_GUARD_KUBECTL`, ...), each entry a list of
+consecutive arguments, globs allowed (`'rollout restart'`, `'*apply*'`).
+
+Detection of production:
+- `kubectl`, `helm`: the kube context, or `--context` / `--kube-context`.
+- `helmfile`: the same, or `-e` / `--environment`.
+- `terraform`, `terragrunt`: the workspace of the current folder.
+- `just`: the kube context, the workspace, or an argument that looks like
+  production. Recipes choose their own cluster (some justfiles set `KUBECONFIG`,
+  some pass `--context` computed inside the recipe), so arguments such as
+  `just k8s-apply prod` are the only hint available. A recipe that resolves to
+  production without saying so is not caught.
+
+Behavior:
+- Dry runs (`--dry-run`, `--dry-run=client|server`) are not guarded.
+- `ZSH_GUARD=0 cmd` skips the guard for one command, `command cmd` bypasses it.
+- Inline `KUBECONFIG=file cmd` and `TF_WORKSPACE=x cmd` are honored.
+- Confirmation is read from `/dev/tty`. Without a terminal the command is
+  refused.
+- The AWS profile is not used for detection. Scripts and non-interactive shells
+  are not affected.
 
 ## Kube context selection
 
-`kctx`: lists contexts with `fzf`, then exports `KUBECONFIG` pointing to a
-temporary file that holds only the selected context
-(`kubectl config view --minify --flatten`). The change is local to the shell.
+`kctx` gives the shell a private kubeconfig that holds only the selected context
+(`kubectl config view --minify --flatten`), and exports `KUBECONFIG` pointing
+to it. Other shells and the source file are untouched.
+
+- `kctx` picks with `fzf` when installed, with a numbered menu otherwise.
+- `kctx NAME` switches. `kctx --reset` returns to the original `KUBECONFIG`.
+- The private file may contain credentials: mode 600 in a directory with mode
+  700 (`~/.local/state/kctx`), removed at shell exit. Files of dead shells are
+  pruned on the next `kctx`.
+- `KCTX_SOURCE` is exported, so a child shell started from this one can run
+  `kctx` again. A child inherits `KUBECONFIG` too, and loses its kubeconfig if
+  the parent shell exits first.
+- `kns [NAME]` sets the namespace in the private file. It refuses to run on a
+  shared kubeconfig.
 
 ## History
 
