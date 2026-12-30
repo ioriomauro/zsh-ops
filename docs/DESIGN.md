@@ -36,6 +36,7 @@ zsh/                   modules sourced in lexical order
   25-line-editor.zsh   multi-line editing, comments, Ctrl-X Ctrl-E
   30-completion.zsh    bash-protocol completions (terraform, terragrunt, aws)
   35-context.zsh       kube context, Terraform workspace, is_prod
+  40-fzf.zsh           fzf options, skip list, fd as file source
   50-kube.zsh          kctx, namespace helper
   60-guard.zsh         confirmation on production
   70-aliases.zsh       k, tl, ta
@@ -129,7 +130,14 @@ to it. Other shells and the source file are untouched.
 
 ## Search and navigation
 
-- `fzf` for Ctrl-R (multi-line entries previewed intact) and Ctrl-T.
+- `fzf` for Ctrl-R, Ctrl-T and Alt-C (oh-my-zsh `fzf` plugin, loaded when fzf
+  is installed). Multi-line history entries are shown whole in the list.
+  `zsh/40-fzf.zsh` sets `--height=40% --reverse` and a skip list
+  (`ZSH_FZF_SKIP`: `.git`, `node_modules`, `.terraform`, `.terragrunt-cache`,
+  `Library`, `.cache`, `.Trash`, `.oh-my-zsh`, `.docker`). Without it, fzf
+  started in `~` walks the whole home folder, symlinks included.
+- With `fd` installed, fzf uses it as file source (faster, honors
+  `.gitignore`); the skip list is passed as `--exclude` options.
 - `zsh-syntax-highlighting` loaded from the Homebrew path only if present.
 - `z` plugin for directory jumping (`z infra`). `zoxide` is a possible later
   replacement.

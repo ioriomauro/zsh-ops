@@ -175,6 +175,33 @@ check "guard: terraform workspace select"      '! asked terraform workspace sele
 print dev >| .terraform/environment
 check "guard: terraform apply, dev workspace"  '! asked terraform apply'
 check "guard: inline TF_WORKSPACE=prod"        'TF_WORKSPACE=prod asked terraform apply'
+print -- "--- fzf"
+if (( $+commands[fzf] )); then
+  check "fzf: Ctrl-R bound to the fzf widget"      '[[ $(bindkey "^R") == *fzf-history-widget* ]]'
+  check "fzf: Ctrl-T bound to the fzf widget"      '[[ $(bindkey "^T") == *fzf-file-widget* ]]'
+  check "fzf: walker skip list in default options" '[[ $FZF_DEFAULT_OPTS == *--walker-skip=*Library* ]]'
+
+  # fzf lists files only when it reads from a terminal, so run it in a pty.
+  zmodload zsh/zpty
+  mkdir -p $tmp/walk/Library/x $tmp/walk/.terraform/y $tmp/walk/keep $tmp/walk/.hid
+  touch $tmp/walk/Library/x/a $tmp/walk/.terraform/y/b $tmp/walk/keep/c $tmp/walk/.hid/d
+  typeset -a listed
+  typeset _line
+  zpty fzfwalk "cd ${(q)tmp}/walk && fzf --filter="
+  while zpty -r fzfwalk _line; do listed+=( ${_line%$'\r\n'} ); done
+  zpty -d fzfwalk 2>/dev/null
+  check "fzf: listing is not empty"               '(( $#listed ))'
+  check "fzf: lists files outside skipped dirs"   '(( ${listed[(Ie)keep/c]} ))'
+  check "fzf: lists hidden dirs not in the list"  '(( ${listed[(Ie).hid/d]} ))'
+  check "fzf: skips Library and .terraform"       '(( ! ${#${(M)listed:#(Library|.terraform)/*}} ))'
+  if (( $+commands[fd] )); then
+    check "fzf: fd is the file source"              '[[ $FZF_CTRL_T_COMMAND == fd\ * && $FZF_CTRL_T_COMMAND == *"--exclude Library"* ]]'
+    check "fzf: fd command skips Library"           '[[ -z $(cd $tmp/walk && eval "$FZF_CTRL_T_COMMAND" | awk "/Library|.terraform/") ]]'
+  fi
+else
+  print -- "(fzf not installed, skipped)"
+fi
+
 cd $HOME
 print -- "(files left in $tmp)"
 
