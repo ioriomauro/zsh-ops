@@ -420,6 +420,11 @@ on) and the terminal application (Terminal.app has no true color).
 - Commit messages follow Conventional Commits (`feat:`, `fix:`, `test:`,
   `docs:`), with a lower-case subject and no leading space.
 - Work happens on short-lived branches off `main`. The author makes the
-  commits. There is no remote yet.
+  commits. The remote is `origin` on GitHub.
 - The repository never contains secrets. Credentials stay in files that
   `~/.env` loads.
+
+## License
+
+[MIT](LICENSE). This repository does not include oh-my-zsh, which is installed
+separately and has its own license.
