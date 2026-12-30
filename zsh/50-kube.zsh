@@ -12,6 +12,11 @@
 #
 # The private file can contain credentials, so it is created with mode 600 in a
 # directory with mode 700, and removed when the shell exits.
+#
+# Inside tmux, kctx and kns also record the choice in the pane options @kctx,
+# @kns and @kctx_source. The splits and new windows bound in tmux/tmux.conf pass
+# them to the new pane as KCTX_INHERIT, KCTX_INHERIT_NS and KCTX_INHERIT_SOURCE,
+# and the end of this file applies them. Each pane keeps its own private file.
 
 autoload -Uz add-zsh-hook
 
@@ -37,6 +42,17 @@ _kctx_cleanup() {
 }
 add-zsh-hook zshexit _kctx_cleanup
 
+# Pane options for the tmux integration. The pane is always given with -t:
+# without it tmux picked the active pane of the session, not this one.
+_kctx_tmux_set() {
+  [[ -n $TMUX && -n $TMUX_PANE ]] && command tmux set-option -pq -t "$TMUX_PANE" "$1" "$2" 2>/dev/null
+  return 0
+}
+_kctx_tmux_unset() {
+  [[ -n $TMUX && -n $TMUX_PANE ]] && command tmux set-option -pqu -t "$TMUX_PANE" "$1" 2>/dev/null
+  return 0
+}
+
 kctx() {
   case $1 in
     -h|--help)
@@ -54,6 +70,7 @@ kctx() {
       fi
       unset KCTX_SOURCE
       command rm -f -- $_kctx_file
+      _kctx_tmux_unset @kctx; _kctx_tmux_unset @kns; _kctx_tmux_unset @kctx_source
       return 0 ;;
   esac
 
@@ -91,6 +108,10 @@ kctx() {
     return 1
   fi
   export KCTX_SOURCE=$source KUBECONFIG=$_kctx_file
+  _kctx_tmux_set @kctx "$name"
+  _kctx_tmux_set @kctx_source "$source"
+  _kctx_tmux_unset @kns
+  return 0
 }
 
 # Completion: contexts of the source kubeconfig.
@@ -124,4 +145,16 @@ kns() {
     [[ -n $ns ]] || return 1
   fi
   command kubectl config set-context --current --namespace=$ns >/dev/null
+  _kctx_tmux_set @kns "$ns"
+  return 0
 }
+
+# A pane opened by the tmux bindings inherits the context of the pane it was
+# opened from: select the same context here, so this pane gets its own file.
+if [[ -n $KCTX_INHERIT ]]; then
+  [[ -n $KCTX_INHERIT_SOURCE ]] && export KCTX_SOURCE=$KCTX_INHERIT_SOURCE
+  if kctx "$KCTX_INHERIT" 2>/dev/null && [[ -n $KCTX_INHERIT_NS ]]; then
+    kns "$KCTX_INHERIT_NS"
+  fi
+fi
+unset KCTX_INHERIT KCTX_INHERIT_NS KCTX_INHERIT_SOURCE

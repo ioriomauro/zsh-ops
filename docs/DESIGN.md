@@ -22,12 +22,12 @@ The decisions below follow from how the author works:
 
 | Phase | Topic | Status |
 |---|---|---|
-| 1 | oh-my-zsh and `~/.zshrc` | implemented and tested; switch-over pending |
-| 2 | tmux (`~/.tmux.conf`) | not started |
+| 1 | oh-my-zsh and `~/.zshrc` | implemented, tested, in use |
+| 2 | tmux (`~/.tmux.conf`) | implemented, tested |
 | 3 | Terminal application | not started |
 
-Notes for the later phases: `~/.env` exports `TERM`, which can interfere with
-tmux; Terminal.app has no true color support.
+Terminal.app has no true color support. If the terminal changes, tmux needs an
+`RGB` entry in `terminal-features`.
 
 ## Keep oh-my-zsh, load almost nothing from it
 
@@ -168,6 +168,41 @@ through `uv` (not done).
 - The Kiro IDE terminal integration is sourced last and only when
   `TERM_PROGRAM=kiro`, as before. `kiro --locate-shell-integration-path zsh`
   takes about 140 ms, which is why it is not run in other terminals.
+
+## tmux
+
+The existing configuration (2020) loaded cleanly on tmux 3.8b; its obsolete
+options were only in comments. The changes are about `TERM`, the clipboard and
+the kube context.
+
+- **`TERM`.** tmux gives its panes the value of `default-terminal`. A `TERM`
+  export in `~/.env` made every new zsh inside tmux report `xterm-256color`
+  instead (checked in a throwaway server: a plain process saw `screen-256color`,
+  a new zsh saw `xterm-256color`). The export was removed from `~/.env`. The
+  terminal and tmux set `TERM` themselves, so nothing needs it. `default-terminal`
+  is now `tmux-256color`, which exists on macOS.
+- **Clipboard.** `set-clipboard external` needs OSC 52, which Terminal.app does
+  not support. Copy mode pipes to `pbcopy` instead. Option-drag still works
+  because Terminal.app then selects outside tmux.
+- **Kube context in new panes.** Environment variables set in one pane are not
+  inherited by panes created later: tmux gives new panes the server's
+  environment. `kctx` therefore records its choice in pane options, and the
+  split and new-window bindings hand it to the new pane, whose shell runs
+  `kctx` again. The alternative of sharing one private kubeconfig between panes
+  was rejected: the file belongs to the shell that created it and is removed
+  when that shell exits, which would break the other panes.
+- **How the values travel.** `split-window -e` does not expand formats (tested:
+  the new pane got the literal `#{@kctx}`). `set-environment -F` does. The
+  bindings set the three variables in the session environment with
+  `set-environment -F`, create the pane, and unset them. A new pane started any
+  other way sees nothing.
+- **Pane target.** `set-option -p` without `-t` changed the active pane of the
+  session instead of the pane running the command, even with `TMUX_PANE` set.
+  The shell code always passes `-t "$TMUX_PANE"`. A test checks that other
+  panes are left alone.
+- **Format context in bindings.** When a binding runs, `#{@kctx}` is read from
+  the pane the key was pressed in. The tests start a command client, so they
+  select the window first.
 
 ## Testing
 

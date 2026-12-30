@@ -224,6 +224,46 @@ else
   print -- "(zsh-syntax-highlighting not installed, skipped)"
 fi
 
+print -- "--- tmux"
+if (( $+commands[tmux] )); then
+  tconf=$ZSH_CONFIG_DIR/tmux/tmux.conf
+  ts=smoke$$
+  tm() { command tmux -L $ts "$@" }
+  kenv_bindings() { tm list-keys -T prefix | awk '($4=="|" || $4=="-" || $4=="c") && /set-environment -F KCTX_INHERIT/ {n++} END{print n+0}' }
+  tm -f /dev/null new-session -d -s base "sleep 120"
+  check "tmux: config loads without errors"       'tm source-file $tconf'
+  check "tmux: default-terminal is tmux-256color" '[[ $(tm show -gv default-terminal) == tmux-256color ]]'
+  check "tmux: prefix is C-a"                     '[[ $(tm show -gv prefix) == C-a ]]'
+  check "tmux: | - c bindings inherit the kube context" '[[ $(kenv_bindings) == 3 ]]'
+  check "tmux: copy mode feeds pbcopy"            '[[ $(tm list-keys -T copy-mode | awk "/pbcopy/{n++} END{print n+0}") == 3 ]]'
+
+  # TERM seen by a new zsh inside a pane.
+  rm -f $tmp/pane-term
+  tm new-window -d "zsh -ic 'print -r -- \$TERM >| $tmp/pane-term' 2>/dev/null"
+  for (( i = 0; i < 60; i++ )); do [[ -s $tmp/pane-term ]] && break; sleep 0.2; done
+  check "tmux: new zsh in a pane keeps TERM=tmux-256color" '[[ $(<$tmp/pane-term) == tmux-256color ]]'
+
+  # Kube context inheritance: pane A selects a context and namespace, a split from A gets its own private file.
+  rm -f $tmp/pane-a $tmp/pane-b
+  export KUBECONFIG=$src
+  tm new-window -d -n a "zsh -ic 'print -r -- \$TMUX_PANE \$TMUX >| $tmp/pane-a.tmux; kctx team-prod; kns apps2; print -r -- \$KUBECONFIG >| $tmp/pane-a; sleep 60' 2>$tmp/pane-a.err"
+  for (( i = 0; i < 60; i++ )); do [[ -s $tmp/pane-a ]] && break; sleep 0.2; done
+  pa=$(tm list-panes -t a -F '#{pane_id}' | head -1)
+  for (( i = 0; i < 30; i++ )); do [[ -n $(tm show -pqv -t $pa @kns) ]] && break; sleep 0.2; done
+  check "tmux: kctx and kns recorded in the pane that ran them" '[[ $(tm show -pqv -t $pa @kctx) == team-prod && $(tm show -pqv -t $pa @kns) == apps2 && $(tm show -pqv -t $pa @kctx_source) == $src ]]'
+  check "tmux: other panes are not touched"       '[[ -z $(tm show -pqv -t %0 @kctx) ]]'
+  tm select-window -t a \; kenv-set \; split-window -d -h -t $pa "zsh -ic 'print -r -- \$KUBECONFIG >| $tmp/pane-b; kubectl config current-context >> $tmp/pane-b; kubectl config view --minify -o jsonpath={..namespace} >> $tmp/pane-b; print >> $tmp/pane-b; sleep 5' 2>/dev/null" \; kenv-unset
+  for (( i = 0; i < 80; i++ )); do [[ -r $tmp/pane-b && $(wc -l < $tmp/pane-b) -ge 3 ]] && break; sleep 0.2; done
+  pb=("${(@f)$(<$tmp/pane-b)}")
+  check "tmux: split inherits the context and namespace" '[[ $pb[2] == team-prod && $pb[3] == apps2 ]]'
+  check "tmux: split has its own private kubeconfig"     '[[ -n $pb[1] && $pb[1] != $(<$tmp/pane-a) && $pb[1] != $src ]]'
+  check "tmux: inherit variables are not left behind"    '[[ $(tm show-environment KCTX_INHERIT 2>&1) == *unknown* ]]'
+  tm kill-server 2>/dev/null
+  unset KUBECONFIG
+else
+  print -- "(tmux not installed, skipped)"
+fi
+
 cd $HOME
 print -- "(files left in $tmp)"
 

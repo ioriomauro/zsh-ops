@@ -5,10 +5,10 @@ Kubernetes, Terraform and AWS from many terminal windows at once. It gives a
 prompt that shows where you are (git branch, kube context and namespace,
 Terraform workspace), a per-shell kube context selector, a confirmation before
 mutating commands on production, fuzzy history search, and no aliases from
-oh-my-zsh plugins.
+oh-my-zsh plugins. A tmux configuration passes the kube context to new panes.
 
-Status (2026-12-30): complete and tested in a sandbox and in Docker. It is not
-yet linked as `~/.zshrc` on the author's machine (see [Install](#install)).
+Status (2026-12-30): in use on the author's machine, tested in a sandbox and in
+Docker.
 
 Why things are built the way they are is in [docs/DESIGN.md](docs/DESIGN.md).
 
@@ -40,6 +40,7 @@ Optional. Each is used when present and skipped when absent:
 - `fzf` (0.48 or newer): fuzzy Ctrl-R, Ctrl-T, Alt-C, and the pickers of
   `kctx` and `kns`. Without it those fall back to a numbered menu.
 - `fd`: faster file source for fzf.
+- `tmux` 3.2 or newer (tested on 3.8b): for `tmux/tmux.conf`.
 - `perl`: used by fzf to show multi-line history entries (present on macOS).
 - `zsh-syntax-highlighting` (`brew install zsh-syntax-highlighting`): command
   line highlighting. Looked up in the Homebrew prefix, `/usr/share` and
@@ -53,25 +54,32 @@ example `brew install fzf fd`.
 
 The loader `zshrc` is meant to be symlinked to `~/.zshrc`.
 
-1. Keep a copy of the current setup. A copy of the previous files is in a
-   tarball in the home folder, `zsh-config-backup-<date>.tar.gz`.
-2. Move the old file aside and link the loader:
+1. Keep a copy of the current setup (for example a tarball of `~/.zshrc`,
+   `~/.tmux.conf` and `~/.env`).
+2. Move the old files aside and link the loaders:
    ```zsh
    mv ~/.zshrc ~/.zshrc.old
    ln -s ~/my/oh-my-zsh-config/zshrc ~/.zshrc
+   mv ~/.tmux.conf ~/.tmux.conf.old
+   ln -s ~/my/oh-my-zsh-config/tmux/tmux.conf ~/.tmux.conf
    ```
-   `just link` prints these commands without running them.
-3. Open a new terminal window. Existing windows keep their old configuration.
+   `just link` prints these commands without running them. The tmux link is
+   optional.
+3. Open a new terminal window. Existing windows keep their old configuration. A
+   running tmux server keeps the old configuration until you reload it
+   (prefix + `r`) or restart it.
 4. Check: Ctrl-R opens fzf, `kctx --help` prints usage, and the prompt shows two
-   lines.
+   lines. Inside tmux, `echo $TERM` prints `tmux-256color`.
 
 Roll back:
 ```zsh
 rm ~/.zshrc && mv ~/.zshrc.old ~/.zshrc
+rm ~/.tmux.conf && mv ~/.tmux.conf.old ~/.tmux.conf
 ```
 
 `~/.env` is still sourced (see `zsh/00-path-env.zsh`). It holds the pointers to
-credential files and is not part of this repository.
+credential files and is not part of this repository. It must not set `TERM`:
+inside tmux that overrides the value tmux gives its panes.
 
 ## Repository layout
 
@@ -93,6 +101,7 @@ zsh/
   90-kiro.zsh              Kiro IDE terminal integration
   95-syntax-highlighting.zsh  command line highlighting (last module)
 custom/themes/mio.zsh-theme  prompt
+tmux/tmux.conf             tmux configuration, symlinked to ~/.tmux.conf
 test/smoke.zsh             assertions run inside a shell that loaded the config
 test/Dockerfile            clean Alpine image for the smoke test
 justfile                   check, smoke, smoke-docker, link
@@ -265,6 +274,28 @@ Inside the Kiro IDE terminal (`TERM_PROGRAM=kiro`), the shell integration script
 is located with `kiro --locate-shell-integration-path zsh` and sourced. This
 costs about 140 ms and only happens in Kiro terminals.
 
+### tmux
+
+`tmux/tmux.conf`, linked to `~/.tmux.conf`. Key points:
+
+- Prefix is Ctrl-A (Ctrl-A then `a` sends a literal Ctrl-A to the shell).
+  `|` and `-` split side by side and stacked, `c` opens a window, all in the
+  current directory. Prefix + `y` toggles synchronized input, `r` reloads the
+  file, `m` toggles the mouse, `C-a C-a` goes to the last window.
+- `TERM` inside panes is `tmux-256color`.
+- Scrollback is 20000 lines per pane.
+- **Copy mode:** prefix + Escape. Emacs keys. `M-w`, Enter and a mouse drag copy
+  the selection to the macOS clipboard through `pbcopy`. Terminal.app does not
+  support OSC 52, which tmux would otherwise use. Holding Option while dragging
+  makes Terminal.app select text itself, outside tmux.
+- **Kube context in new panes.** `kctx` and `kns` record their choice in the
+  pane options `@kctx`, `@kns` and `@kctx_source`. The `|`, `-` and `c` bindings
+  pass them to the new pane (`KCTX_INHERIT`, `KCTX_INHERIT_NS` and
+  `KCTX_INHERIT_SOURCE`, set only while the pane is created), and the new shell
+  runs `kctx` and `kns` again. Each pane has its own private kubeconfig, so
+  closing one pane does not affect the others. A pane opened another way (for
+  example `tmux new-window` from a shell) starts without a context: run `kctx`.
+
 ### fzf
 
 Loaded through the oh-my-zsh `fzf` plugin when `fzf` is installed:
@@ -346,15 +377,17 @@ All recipes run from the repository root.
 | `just check` | `zsh -n` on the loader, every module and the theme |
 | `just smoke` | loads the configuration in an interactive zsh with a throwaway `HOME` and runs `test/smoke.zsh` |
 | `just smoke 1` | the same as an agent shell (`KIRO_SESSION_ID` set) |
-| `just smoke-docker` | the same in a clean Alpine container (zsh, git, just, kubectl, fzf, fd, perl, zsh-syntax-highlighting) with oh-my-zsh pinned |
+| `just smoke-docker` | the same in a clean Alpine container (zsh, git, just, kubectl, fzf, fd, perl, tmux, zsh-syntax-highlighting) with oh-my-zsh pinned |
 
 `just smoke` leaves its sandbox in `$TMPDIR`. Nothing in `~` is changed.
 
 The suite covers completion registration, history options, the prompt segments
 and production coloring, `kctx` and `kns` (including two shells at once and
 cleanup at exit), the guard for every wrapped tool, fzf key bindings and
-skip list, `extended_glob`, the Kiro terminal integration and the highlighter
-settings (the last only where the plugin is installed, so in Docker). Terraform, helm and just are replaced by stub scripts, so no real
+skip list, `extended_glob`, the Kiro terminal integration, the highlighter
+settings (the last only where the plugin is installed, so in Docker) and tmux
+(the config loads without errors, `TERM` in a pane, pane options, and a split
+inheriting the kube context and namespace in its own private kubeconfig). Terraform, helm and just are replaced by stub scripts, so no real
 infrastructure is touched.
 
 Not covered by the suite: the real `y/N` prompt (tested by hand through a
@@ -375,7 +408,9 @@ is drawn bold white on red).
 | Commands are missing from history | Agent shell (`KIRO_SESSION_ID` or `TERM_PROGRAM=kiro`), a leading space, or an ignore pattern. See [History](#history). |
 | Another window's command is missing with the up arrow | By design, history is not shared live. Use Ctrl-R, or open a new shell. |
 | Completion for a tool is stale | Remove its file from `~/.cache/oh-my-zsh/completions` and open a new shell. |
-| Colors are off inside tmux | `~/.env` exports `TERM`. To be handled in the tmux phase. |
+| `TERM` is not `tmux-256color` inside tmux | Something overrides it, usually a `TERM` export in `~/.env` or another startup file. Remove it: the terminal and tmux set it themselves. |
+| Text copied in tmux does not reach the macOS clipboard | Use `M-w`, Enter or a mouse drag in copy mode (they pipe to `pbcopy`). Plain selection with the mouse on needs Option held down. |
+| A new tmux pane shows another cluster | It was opened without the bindings (`|`, `-`, `c`), so nothing was inherited. Run `kctx`. |
 | `no matches found: HEAD^` (or `~`, `#` in an argument) | `extended_glob` is on. Quote the argument: `'HEAD^'`. |
 | No highlighting while typing | `zsh-syntax-highlighting` is not installed. `brew install zsh-syntax-highlighting`, then open a new window. |
 
@@ -397,23 +432,22 @@ The previous `~/.zshrc` and its helper files are in the backup tarball.
 | `PATH` entries `/opt/local/bin`, `~/.lmstudio/bin` | Dropped (directories do not exist) |
 | `set -o extendedglob` | `extended_glob`, in `15-options.zsh` |
 | Kiro shell integration line (`kiro --locate-shell-integration-path zsh`) | Same behavior, in `90-kiro.zsh` |
+| `~/.env` exported `TERM=xterm-256color` | Removed from `~/.env`: it overrode the `TERM` that tmux gives its panes |
+| `~/.tmux.conf` (2020): `screen-256color`, scrollback 5000, old `xterm-keys` and wheel bindings | `tmux/tmux.conf`: `tmux-256color`, scrollback 20000, `pbcopy` copy mode, kube context inheritance; same prefix and key bindings |
 
 ## Known gaps and roadmap
 
 Open items:
-- **Switch-over** to `~/.zshrc` is pending.
-- **Install `zsh-syntax-highlighting`** (`brew install zsh-syntax-highlighting`).
-  Until then highlighting is off. The configuration is tested in Docker only.
-- **Steering rule for agents** (outside this repository): run commands with a
-  leading space and do not export variables in the user's shell, so history stays
-  clean.
+- **Steering rules for agents** live outside this repository, in
+  `~/.kiro/steering/`. `shell-hygiene.md` asks agents to keep commands out of
+  the history, not to export variables or put secrets on command lines, and to
+  mask secrets in output.
 - **Outscale CLIs** (`osc-cli`, `oapi-cli`, `oks`) were removed from the shell
   and should run as isolated Python tools (`uv`). Not done.
 - `bw` was not on `PATH` when this was written; its completion loads only when
   it is.
-
-Later phases, not started: tmux (`~/.tmux.conf` from 2020, prefix `C-a`, mouse
-on) and the terminal application (Terminal.app has no true color).
+- **Terminal application:** Terminal.app has no true color. Not started. If it
+  changes, add `RGB` to tmux's `terminal-features`.
 
 ## Conventions
 

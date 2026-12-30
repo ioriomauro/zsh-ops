@@ -37,4 +37,5 @@ smoke-docker:
 # Print the commands that put this configuration in place. Nothing is changed.
 link:
     @echo "ln -s {{repo}}/zshrc ~/.zshrc"
-    @echo "# before that, move the existing ~/.zshrc away (a tarball backup exists in ~)"
+    @echo "ln -s {{repo}}/tmux/tmux.conf ~/.tmux.conf"
+    @echo "# before that, move the existing files away: mv ~/.zshrc ~/.zshrc.old ; mv ~/.tmux.conf ~/.tmux.conf.old"
